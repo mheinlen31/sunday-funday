@@ -3,6 +3,10 @@
    renders that card -- with a Sunday Funday header and footer -- to a PNG
    (html2canvas, loaded on first use) and hands it to the phone's share sheet;
    where files cannot be shared it shows the image with a Save button instead.
+   On phones the sheet will only open on a fresh tap, and drawing takes a
+   moment, so when it refuses the button turns into "Ready -- tap to share"
+   and the next tap hands over the finished image. (It used to open a preview
+   of the image with its own Share button, which read as two images.)
    Works on every page: the cards are cloned, so nothing on the page changes. */
 (function () {
   var LIB = 'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js';
@@ -28,6 +32,8 @@
   function schedule() { if (pending) return; pending = true; requestAnimationFrame(function () { pending = false; scan(); }); }
   if (document.body) { scan(); new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true }); }
   else document.addEventListener('DOMContentLoaded', function () { scan(); new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true }); });
+  // phones: fetch the drawing library at the first touch, so the first Share is not also a download
+  window.addEventListener('touchstart', function () { load().catch(function () {}); }, { once: true, passive: true });
 
   document.addEventListener('click', function (e) {
     var b = e.target.closest('.sh-btn');
@@ -165,8 +171,20 @@
     });
     document.body.appendChild(ov);
   }
+  function ready(btn, label, blob, file) {
+    // the sheet needs a fresh tap on some phones once drawing has taken a moment:
+    // keep the image on the button and share it from the next tap, which is fresh
+    btn.sfReady = { blob: blob, file: file, label: label };
+    btn.textContent = 'Ready \u2014 tap to share'; btn.classList.add('ready');
+  }
+  function shareReady(btn) {
+    var r = btn.sfReady; btn.sfReady = null;
+    btn.textContent = r.label; btn.classList.remove('ready');
+    shareFile(r.file).catch(function (err) { if (!err || err.name !== 'AbortError') preview(r.blob, r.file); });
+  }
   function shareCard(card, btn) {
     if (!card || btn.disabled) return;
+    if (btn.sfReady) { shareReady(btn); return; }
     var label = btn.textContent;
     btn.textContent = 'Drawing…'; btn.classList.add('busy'); btn.disabled = true;
     function done() { btn.textContent = label; btn.classList.remove('busy'); btn.disabled = false; }
@@ -176,8 +194,7 @@
         if (!blob) return;
         var file = new File([blob], fileName(card), { type: 'image/png' });
         if (canShare(file)) {
-          // the share sheet needs a fresh tap on some phones once drawing has taken a moment -- fall back to the preview
-          shareFile(file).catch(function (err) { if (!err || err.name !== 'AbortError') preview(blob, file); });
+          shareFile(file).catch(function (err) { if (!err || err.name !== 'AbortError') ready(btn, label, blob, file); });
         } else preview(blob, file);
       }, 'image/png');
     }).catch(function (err) {
@@ -185,5 +202,5 @@
       if (window.console) console.error(err);
     });
   }
-  window.SFShare = { capture: capture, preview: preview, scan: scan };
+  window.SFShare = { capture: capture, preview: preview, scan: scan, ready: ready, shareReady: shareReady };
 })();

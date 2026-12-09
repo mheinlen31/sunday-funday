@@ -840,7 +840,7 @@
     if (!rows.length) return card('Pick sixes', 'every interception returned for a touchdown this season', '<div class="empty-note">None yet this season.</div>');
     var body = '<div style="overflow-x:auto"><table class="dh-table rt-p6"><thead><tr><th class="dh-n">Week</th><th>Thrown by</th><th class="hide-m">Game</th><th class="hide-m">Returned by</th><th>Fantasy lineup that week</th></tr></thead><tbody>' +
       rows.map(function (r) {
-        var who = r.started != null ? '<b class="rt-p6-start">Started by ' + esc(owner(r.started)) + '</b> <span class="dh-yr">override due</span>'
+        var who = r.started != null ? '<b class="rt-p6-start">Started by ' + esc(owner(r.started)) + '</b> ' + p6status(r)
           : r.benched != null ? 'On ' + esc(owner(r.benched)) + '\u2019s bench'
           : r.lineupKnown ? '<span class="dh-yr">not rostered</span>' : '<span class="dh-yr">lineups not in yet</span>';
         return '<tr' + (r.started != null ? ' class="rt-p6-hit"' : '') + '><td class="dh-n">' + r.week + '</td>' +
@@ -848,8 +848,18 @@
           '<td class="dh-own hide-m">' + esc(r.game || '') + '</td><td class="dh-own hide-m" title="' + esc(r.text || '') + '">' + esc(r.returner || '') + (r.yards != null ? ' <span class="dh-yr">' + r.yards + ' yds</span>' : '') + '</td>' +
           '<td class="dh-own">' + who + '</td></tr>';
       }).join('') + '</tbody></table></div>';
-    var hits = rows.filter(function (r) { return r.started != null; }).length;
-    return card('Pick sixes', rows.length + ' this season \u00b7 ' + hits + ' thrown by a starter' + (hits ? ' \u2014 the override is applied by hand in ESPN' : ''), body);
+    var hits = rows.filter(function (r) { return r.started != null; }), done = hits.filter(function (r) { return r.applied; }).length, due = hits.length - done;
+    var note = !hits.length ? '' : !due ? (hits.length === 1 ? ' \u2014 the \u22122 is applied in ESPN' : ' \u2014 all ' + done + ' penalties applied in ESPN')
+      : ' \u2014 ' + due + ' override' + (due === 1 ? '' : 's') + ' due in ESPN';
+    return card('Pick sixes', rows.length + ' this season \u00b7 ' + hits.length + ' thrown by a starter' + note, body);
+  }
+  /* the penalty is a League Manager score edit in ESPN; the tracker reads that edit back (and the reason typed with it) */
+  function p6status(r) {
+    if (r.applied) {
+      var a = Math.round((r.adj || -2) * 10) / 10;
+      return '<span class="dh-yr rt-p6-ok" title="' + esc(r.adjReason ? 'ESPN score edit: ' + r.adjReason : 'ESPN score edit') + '">' + (a < 0 ? '\u2212' : '+') + Math.abs(a) + ' applied \u2713</span>';
+    }
+    return '<span class="dh-yr">override due</span>';
   }
   function h2hCard(M) {
     var body = '<div style="overflow-x:auto"><table class="dh-table rt-h2h"><thead><tr><th></th>' + M.order.map(function (x) { return '<th title="' + esc(x.t.owner) + '">' + esc(x.t.owner.slice(0, 4)) + '</th>'; }).join('') + '</tr></thead><tbody>' +
@@ -906,7 +916,7 @@
     var p6 = (T.picksix || []).filter(function (r) { return L && r.week === L.W; });
     if (p6.length) {
       out.push('PICK SIXES');
-      p6.forEach(function (r) { out.push(r.name + ' (' + (r.pro || '') + ')' + (r.started != null ? '  \u2014  started by ' + owner(r.started) + ', override due' : r.benched != null ? '  \u2014  on ' + owner(r.benched) + '\u2019s bench' : '  \u2014  not rostered')); });
+      p6.forEach(function (r) { out.push(r.name + ' (' + (r.pro || '') + ')' + (r.started != null ? '  \u2014  started by ' + owner(r.started) + (r.applied ? ', \u22122 applied' : ', override due') : r.benched != null ? '  \u2014  on ' + owner(r.benched) + '\u2019s bench' : '  \u2014  not rostered')); });
       out.push('');
     }
     if (L) out.push('MOVES', L.adds + ' adds, ' + L.drops + ' drops' + (L.trades ? ', ' + L.trades + (L.trades === 1 ? ' trade' : ' trades') : '') + (L.big ? '  ·  biggest bid ' + meta(L.big.adds[0].pid).name + ' $' + L.big.bid + ' (' + owner(L.big.team) + ')' : ''), '');
@@ -1011,6 +1021,7 @@
   }
   function shareSummary(btn) {
     var W = T.reviewWeek || T.week;
+    if (btn.sfReady) { window.SFShare.shareReady(btn); return; }       // the image is drawn; this tap is fresh, so the sheet opens
     // the card is drawn with the site's web fonts; make sure they are in before painting
     var ready = document.fonts && document.fonts.load ? Promise.all(['800 96px "Barlow Condensed"', '700 21px "Barlow Condensed"', '700 27px "Inter"', '600 24px "Inter"'].map(function (f) { return document.fonts.load(f); })).catch(function () {}) : Promise.resolve();
     ready.then(function () {
@@ -1019,7 +1030,10 @@
       if (!blob) { btn.textContent = 'Could not draw it'; return; }
       var file = new File([blob], 'sunday-funday-week-' + W + '.png', { type: 'image/png' });
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        navigator.share({ files: [file], title: 'Sunday Funday — Week ' + W }).catch(function () {});
+        navigator.share({ files: [file], title: 'Sunday Funday — Week ' + W }).catch(function (err) {
+          // phones refuse the sheet once the tap is a moment old; hold the image on the button for the next tap
+          if (!err || err.name !== 'AbortError') window.SFShare.ready(btn, 'Share image', blob, file);
+        });
         return;
       }
       var url = URL.createObjectURL(blob);
@@ -1266,7 +1280,7 @@
     n.push('<li><b>Moves</b> lists every executed add, drop, waiver claim and trade with the winning bid — and who was outbid. Lineup changes are not moves. Offseason trades live on the <a href="trades.html">Trades</a> page.</li>');
     n.push('<li><b>Value</b> uses the league\u2019s own auction prices as the ladder for production: the RB whose points rank 7th among the league\u2019s RBs so far was worth what the 7th-priciest RB cost on draft day. The scoreboard totals that for each roster against the money committed on draft day; keeper watch compares it with the most a player can cost to keep in 2027. Small samples early \u2014 it firms up as the season goes.</li>');
     n.push('<li><b>Season Summary</b> is the whole season on one page \u2014 last week\u2019s results, standings, the payout race, weekly high scores, leaders, the market. <b>Share image</b> draws it as a card for the group text; <b>Copy text</b> gives the same in plain lines. A link to <a href="#summary">#summary</a> opens it straight away.</li>');
-    n.push('<li><b>Pick sixes</b> are read from ESPN\u2019s play-by-play, which names the passer; each one is checked against that week\u2019s fantasy lineups. A starter who threw one is flagged <b class="rt-p6-start">Started by</b> \u2014 the points override is applied by hand in ESPN.</li>');
+    n.push('<li><b>Pick sixes</b> are read from ESPN\u2019s play-by-play, which names the passer; each one is checked against that week\u2019s fantasy lineups. A starter who threw one is flagged <b class="rt-p6-start">Started by</b> \u2014 the \u22122 is applied by hand in ESPN (League Manager tools, edit scores). ESPN\u2019s score feed carries that edit, so once it is in, the flag turns to <span class="rt-p6-ok">\u22122 applied \u2713</span>.</li>');
     n.push('<li><b>Standings</b> use the Manifesto\u2019s tiebreakers (record, total points, head-to-head record, head-to-head points), not ESPN\u2019s. The payout race shows weekly money already won (a tie for the week\u2019s high score splits the $15 evenly; those weeks are starred) and what each place would pay if the season ended today; the playoff money is settled in January.</li>');
     n.push('<li><b>\u25b2\u25bc</b> on the Value tab compare with the tracker\u2019s snapshot from the week before. A <b>BYE</b> tag on a player, and the <b>starters on bye</b> or <b>out</b> count in a team\u2019s header, reflect the lineup as it stood at the last refresh.</li>');
     n.push('<li><b>Predictions</b> are the Funday model\u2019s: equal parts what each lineup has averaged this season, the team\u2019s last three weeks, and ESPN\u2019s projection for that lineup as it stands at the last refresh. The line is the gap and the total between the two numbers; the odds set the gap against how far scores land from the model (the league\u2019s week-to-week swing until enough weeks are in); an upset alert means ESPN likes the other side. Both picks are scored every week \u2014 Funday and ESPN \u2014 so the league can see who is better. Playoff odds with a win or a loss come from the season simulation with that game forced each way.</li>');

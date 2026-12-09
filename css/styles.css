@@ -1666,3 +1666,10 @@ body.pc-open { overflow: hidden; }
 .pd-espn:empty { display: none; }
 .pd-foot { grid-column: 1 / -1; font: 500 12px/1.45 var(--sans); color: var(--ink-soft); margin-top: 2px; }
 .pd-foot b { font: 700 10px/1 var(--display); letter-spacing: .12em; text-transform: uppercase; color: var(--ink-faint); margin-right: 5px; }
+
+/* a pick-six penalty the commissioner has already entered in ESPN */
+.rt-p6-ok{color:var(--good);font-weight:700}
+
+/* the image is drawn and waits for a fresh tap (phones only open the share sheet on one) */
+.sh-btn.ready, .sm-share.ready { background: var(--accent); color: #fff; border-color: var(--accent); animation: sh-ready .6s ease-out; }
+@keyframes sh-ready { from { transform: scale(.92); } to { transform: none; } }

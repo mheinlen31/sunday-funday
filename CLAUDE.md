@@ -150,8 +150,11 @@ touches HTML (restamping collided with unpushed local commits once).
   runner-up $350; champion $750. Six playoff teams, two byes, 18 regular
   weeks. Standings tiebreakers: record, points, head-to-head record,
   head-to-head points.
-- **Pick six:** the commissioner applies the points by hand in ESPN; the
-  tracker flags "Started by X, override due".
+- **Pick six:** −2 to the team that started the passer, applied by the
+  commissioner as a League Manager score edit in ESPN. The matchup feed
+  carries each team's edit (`hadj`/`aadj` + the reason typed with it), so
+  `track_moves.py` marks the row `applied` once the edit is in; the tracker
+  shows "Started by X · −2 applied ✓" or "override due" until then.
 - **Owners** (ESPN team ids 1–10): Matt, Brian, Mark, Bob, Steve, Pat, Leo,
   John, AJ, Mike. Team names drift (`TEAM_RENAMES` maps workbook → current);
   past rosters keep their historical names on purpose.

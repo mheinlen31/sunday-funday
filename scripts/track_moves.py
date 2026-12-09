@@ -21,7 +21,7 @@ import time
 import unicodedata
 import urllib.error
 import urllib.request
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -217,7 +217,19 @@ def fetch_picksix(latest, cache):
     return cache
 
 
-def picksix_rows(cache, teams_by_id):
+PICKSIX_PENALTY = -2      # Manifesto: a starter who throws a pick six costs his team 2 points, applied by the LM in ESPN
+
+
+def picksix_rows(cache, teams_by_id, matchups=None):
+    """One row per pick six, matched to that week's lineups. A starter's row also
+    says whether the commissioner has applied the penalty: ESPN's matchup feed
+    carries each team's League Manager score edit for the week (and the reason
+    typed with it), so a -2 on the starter's team that week confirms it."""
+    edits = {}                                       # (week, team) -> (adjustment, reason)
+    for m in matchups or []:
+        if m.get("hadj") is not None:
+            edits[(m["week"], m["home"])] = (m.get("hadj") or 0, m.get("hwhy") or "")
+            edits[(m["week"], m["away"])] = (m.get("aadj") or 0, m.get("awhy") or "")
     rows = []
     for eid, g in (cache.get("games") or {}).items():
         for h in g["plays"]:
@@ -243,6 +255,19 @@ def picksix_rows(cache, teams_by_id):
                          "text": txt, "period": h.get("period"), "clock": h.get("clock"),
                          "started": started, "benched": benched,
                          "lineupKnown": wk in (cache.get("lineups") or {})})
+    # confirm the penalty: the team's score edit that week covers every pick six its starters threw
+    due = Counter((r["week"], r["started"]) for r in rows if r["started"] is not None)
+    for r in rows:
+        if r["started"] is None:
+            continue
+        key = (r["week"], r["started"])
+        if key in edits:
+            adj, why = edits[key]
+            r["adj"] = adj
+            r["adjReason"] = why
+            r["applied"] = adj <= PICKSIX_PENALTY * due[key]
+        else:
+            r["applied"] = None                      # no score feed for that week (yet)
     rows.sort(key=lambda r: (-r["week"], r["date"] or ""))
     return rows
 
@@ -366,8 +391,12 @@ def fetch(ledger, baseline):
         h, a = m.get("home") or {}, m.get("away") or {}
         if not h.get("teamId") or not a.get("teamId"):
             continue
+        # totalPoints already includes any League Manager score edit; the edit itself
+        # (and the reason typed with it) rides along so a pick-six override can be confirmed
         matchups.append({"week": m.get("matchupPeriodId"), "home": h["teamId"], "away": a["teamId"],
                          "hp": round(h.get("totalPoints") or 0, 1), "ap": round(a.get("totalPoints") or 0, 1),
+                         "hadj": round(h.get("adjustment") or 0, 1), "aadj": round(a.get("adjustment") or 0, 1),
+                         "hwhy": (h.get("adjustmentReason") or "").strip(), "awhy": (a.get("adjustmentReason") or "").strip(),
                          "winner": m.get("winner"), "playoff": (m.get("playoffTierType") or "NONE") != "NONE"})
     ledger["snapshot"]["byes"] = byes
     ledger["snapshot"]["matchups"] = matchups
@@ -754,7 +783,7 @@ def build(baseline, ledger, players, stats=None, weekly=None, predictions=None):
         "current": snap.get("current") or wk,
         "noteManual": load_json(TRACKER_DIR / "note-manual.json", None),
         "payouts": load_json(TRACKER_DIR / f"payouts-{SEASON}.json", None),
-        "picksix": picksix_rows(load_json(PICKSIX, {}), teams),
+        "picksix": picksix_rows(load_json(PICKSIX, {}), teams, snap.get("matchups")),
         "predictions": predictions or {},
         "stats": {
             "adds": sum(len(e["adds"]) for e in events), "drops": sum(len(e["drops"]) for e in events),
