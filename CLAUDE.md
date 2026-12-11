@@ -155,6 +155,15 @@ touches HTML (restamping collided with unpushed local commits once).
   carries each team's edit (`hadj`/`aadj` + the reason typed with it), so
   `track_moves.py` marks the row `applied` once the edit is in; the tracker
   shows "Started by X · −2 applied ✓" or "override due" until then.
+- **Trades:** ESPN's public feed never shows a trade's players — only the
+  `TRADE_ACCEPT` (status null, carrying any drop that rode along), and the
+  deal runs ~24h later after league review. `track_moves.py` builds the
+  executed trade itself: roster entries with `acquisitionType TRADE`, grouped
+  by execution time, become one `TRADE` record (id `trade-<ms>`) kept in the
+  ledger with the acceptance's drop attached; the "from" side comes from the
+  previous snapshot or the replay fills it in. Without this the roster
+  replay drifts from ESPN and every bot run fails on `--warnings`
+  (Purdy trade, Dec 9 2026, went unrecorded for two days).
 - **Owners** (ESPN team ids 1–10): Matt, Brian, Mark, Bob, Steve, Pat, Leo,
   John, AJ, Mike. Team names drift (`TEAM_RENAMES` maps workbook → current);
   past rosters keep their historical names on purpose.

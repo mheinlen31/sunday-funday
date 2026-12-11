@@ -339,6 +339,59 @@ def fetch_stats(latest, rostered):
 
 
 # ---------------------------------------------------------------- fetch
+TRADE_GAP_MS = 60_000     # both halves of a trade execute together; a minute of slack groups them
+
+
+def synthesize_trades(seen, snapshot, prev_hold, latest):
+    """ESPN's public transaction feed never carries an executed trade's players:
+    all it shows is the TRADE_ACCEPT (status null) with whatever drop rode along
+    with it, and the proposal it points at is not served at all. The rosters do
+    tell: every traded player arrives with acquisitionType TRADE and the moment
+    the deal ran. So build one executed TRADE record per execution -- the players
+    (from the previous snapshot's holder, 0 when that snapshot already shows him
+    landed, and the replay works it out), plus the accepting side's drop -- and
+    keep it in the ledger under a stable id so it survives the players moving on
+    later. A record already on file is never rewritten. Returns how many were new."""
+    arrivals = sorted((e["acqDate"], e["pid"], t["id"]) for t in snapshot["teams"] for e in t["roster"]
+                      if e.get("acq") == "TRADE" and e.get("acqDate"))
+    groups = []
+    for arr in arrivals:
+        if groups and arr[0] - groups[-1][-1][0] <= TRADE_GAP_MS:
+            groups[-1].append(arr)
+        else:
+            groups.append([arr])
+    accepts = sorted((tx for tx in seen.values() if tx.get("type") == "TRADE_ACCEPT"), key=ts_of)
+    used = {tx.get("acceptId") for tx in seen.values() if tx.get("type") == "TRADE"}
+    new = 0
+    for g in groups:
+        ts = g[0][0]
+        tid = f"trade-{ts}"
+        if tid in seen:
+            continue
+        items, sides = [], set()
+        for _, pid, to in g:
+            frm = prev_hold.get(pid, 0)
+            if frm == to:
+                frm = 0
+            items.append({"type": "TRADE", "playerId": pid, "fromTeamId": frm, "toTeamId": to,
+                          "fromLineupSlotId": None, "toLineupSlotId": None})
+            sides.update((frm, to))
+        # the acceptance this execution belongs to: accepted before it ran, inside the
+        # review window, by one of the two sides when that is knowable
+        cands = [a for a in accepts if a["id"] not in used and ts_of(a) <= ts and ts - ts_of(a) <= 7 * 86400 * 1000]
+        accept = next((a for a in cands if a.get("teamId") in sides), cands[0] if cands else None)
+        if accept:
+            used.add(accept["id"])
+            items += [dict(it) for it in accept.get("items", []) if it.get("type") == "DROP"]
+        seen[tid] = {"id": tid, "type": "TRADE", "status": "EXECUTED",
+                     "teamId": accept["teamId"] if accept else g[0][2], "bidAmount": 0,
+                     "scoringPeriodId": accept.get("scoringPeriodId") if accept else latest,
+                     "proposedDate": ts_of(accept) if accept else None, "processDate": ts,
+                     "executionType": "EXECUTE", "acceptId": accept["id"] if accept else None, "items": items}
+        new += 1
+    return new
+
+
 def fetch(ledger, baseline):
     league = get(API + "?view=mTeam&view=mRoster&view=mSettings")
     if len(league.get("teams", [])) != 10:
@@ -362,7 +415,8 @@ def fetch(ledger, baseline):
             if tx["id"] not in seen:
                 new += 1
             seen[tx["id"]] = slim(tx)
-    ledger["transactions"] = sorted(seen.values(), key=lambda t: (ts_of(t), t["id"]))
+    # who held each player before this run -- the only place a trade's "from" side can be read
+    prev_hold = {e["pid"]: t["id"] for t in (ledger.get("snapshot") or {}).get("teams", []) for e in t.get("roster", [])}
     ledger["snapshot"] = {
         "fetched": int(time.time() * 1000), "week": latest,
         "waiverLastExecutionDate": status.get("waiverLastExecutionDate"),
@@ -379,6 +433,8 @@ def fetch(ledger, baseline):
             } for e in t["roster"]["entries"]],
         } for t in league["teams"]],
     }
+    new += synthesize_trades(seen, ledger["snapshot"], prev_hold, latest)
+    ledger["transactions"] = sorted(seen.values(), key=lambda t: (ts_of(t), t["id"]))
     # bye weeks (for the lineup-trouble panel) and the week's results (for the review)
     byes = {}
     season_url = f"https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons/{SEASON}?view=proTeamSchedules_wl"
@@ -483,7 +539,9 @@ def build(baseline, ledger, players, stats=None, weekly=None, predictions=None):
 
     # ---- events: every executed move, oldest first
     txs = ledger.get("transactions", [])
-    executed = [tx for tx in txs if tx["status"] == "EXECUTED" and tx["type"] != "DRAFT"]
+    # TRADE_ACCEPT / TRADE_PROPOSAL are the paperwork; the executed deal is its own TRADE record (synthesize_trades)
+    executed = [tx for tx in txs if tx["status"] == "EXECUTED" and tx["type"] != "DRAFT"
+                and not str(tx["type"]).startswith("TRADE_")]
     failed = [tx for tx in txs if tx["type"] == "WAIVER" and str(tx["status"]).startswith("FAILED")]
     warnings = []
     events = []
@@ -496,8 +554,8 @@ def build(baseline, ledger, players, stats=None, weekly=None, predictions=None):
             frm, to, pid = it.get("fromTeamId") or 0, it.get("toTeamId") or 0, it.get("playerId")
             if it["type"] == "LINEUP":
                 continue
-            if frm and to:
-                ev["trades"].append({"pid": pid, "from": frm, "to": to})
+            if it["type"] == "TRADE" or (frm and to):
+                ev["trades"].append({"pid": pid, "from": frm, "to": to})   # from 0 = unknown; the replay fills it in
             elif it["type"] == "ADD" and to:
                 ev["adds"].append({"pid": pid, "team": to})
             elif it["type"] == "DROP" and frm:
@@ -533,7 +591,9 @@ def build(baseline, ledger, players, stats=None, weekly=None, predictions=None):
             ever_dropped.add(d["pid"])
             history[d["pid"]].append({"ts": ev["ts"], "what": "dropped", "team": d["team"], "week": ev["week"]})
         for tr in ev["trades"]:
-            roster[tr["from"]].discard(tr["pid"])
+            if not tr["from"]:
+                tr["from"] = next((tid for tid, held in roster.items() if tr["pid"] in held), 0)
+            roster.get(tr["from"], set()).discard(tr["pid"])
             roster[tr["to"]].add(tr["pid"])
             history[tr["pid"]].append({"ts": ev["ts"], "what": "traded", "from": tr["from"], "to": tr["to"], "week": ev["week"]})
         for a in ev["adds"]:
