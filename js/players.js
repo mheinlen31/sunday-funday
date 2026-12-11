@@ -571,7 +571,10 @@
       return ti >= 0 ? `./#team-${ti}` : null;
     };
 
-    function assetLine(name) {
+    function assetLine(name, detail) {
+      // an in-season trade says what the player is now; his lock-time keeper price is stale
+      if (detail) return `<div class="got-item"><span class="got-name">${esc(name)}</span>
+        <span class="got-sub">${esc(detail)}</span></div>`;
       const p = pIndex[norm(name)];
       if (!p) return `<div class="got-item"><span class="got-name">${esc(name)}</span>
         <span class="got-sub muted">no longer rostered</span></div>`;
@@ -588,7 +591,7 @@
 
     function sideHtml(tr, name, other) {
       const got = tr.sides[other] || {};
-      const items = (got.players || []).map(assetLine);
+      const items = (got.players || []).map((n) => assetLine(n, (got.detail || {})[n]));
       if (got.dollars) items.push(`<div class="got-item">
         <span class="got-dollars">$${got.dollars}</span> in ${D.season} draft budget</div>`);
       if (got.dollars2027) items.push(`<div class="got-item">
@@ -623,7 +626,7 @@
     const tradesHtml = trades.length
       ? trades.map(tradeCard).join('')
       : `<article class="team-card board-card"><div class="empty-note">
-          No trades yet this offseason.</div></article>`;
+          No trades yet this year.</div></article>`;
 
     const th = H.tradeHistory || [];
     const historyHtml = th.map((g, i) => `
@@ -633,7 +636,7 @@
       </details>`).join('');
 
     main.innerHTML = `
-      <div class="section-head first"><h2 class="section-title">2026 Offseason Trades</h2></div>
+      <div class="section-head first"><h2 class="section-title">2026 Trades</h2></div>
       ${tradesHtml}
       ${th.length ? `<div class="section-head"><h2 class="section-title">Trade History</h2></div>
         <div class="trade-history">${historyHtml}</div>` : ''}`;

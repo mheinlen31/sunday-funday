@@ -71,7 +71,9 @@ Realtime DB — it borrows Pandy's project `pandy-open-2026`, room
 **Generated / data files — never hand-edit:**
 - `js/data.js` (`window.LEAGUE_DATA`) ← `scripts/refresh_data.py` locally
   (from the workbook) and `scripts/refresh_cloud.py` in the Action. Frozen
-  since the Sept 2 lock (`locked: true`).
+  since the Sept 2 lock (`locked: true`) — except `trades` and the 2027
+  budget rows, which `refresh_cloud.py` republishes from
+  `scripts/trades_2026.py` on every run.
 - `js/history.js` (`window.LEAGUE_HISTORY`, past rosters + trade log) ←
   `refresh_data.py` only.
 - `js/tracker.js` (`window.ROSTER_TRACKER`) ← `scripts/track_moves.py`,
@@ -94,7 +96,9 @@ Manifesto v5.1 `.doc` (the league rules), `data/keepers.json`, `.claude/`.
 Scripts (`scripts/`): `refresh_data.py` (workbook → data.js/history.js;
 needs openpyxl, NOT installed on this Mac), `refresh_cloud.py` (stdlib),
 `track_moves.py` (stdlib; `--offline` rebuilds from the ledger, `--warnings`
-exits 1 when the tracker flagged something), `site_mode.py`,
+exits 1 when the tracker flagged something), `trades_2026.py` (the graded
+trade list — every 2026 trade, offseason or in season — plus the next-year
+budget rows; both refresh scripts import it), `site_mode.py`,
 `build_tracker_baseline.py` (ran once, Sept 18), `publish.sh` (refresh →
 site_mode → restamp → commit → push; the push half is dead here).
 
@@ -164,6 +168,12 @@ touches HTML (restamping collided with unpushed local commits once).
   previous snapshot or the replay fills it in. Without this the roster
   replay drifts from ESPN and every bot run fails on `--warnings`
   (Purdy trade, Dec 9 2026, went unrecorded for two days).
+  **To grade a trade:** add it to `scripts/trades_2026.py` (each side lists
+  what it GIVES UP; `dollars2027` for next-year money; optional `detail`
+  text per player for the card), run `python3 scripts/refresh_cloud.py`
+  (stdlib; after the lock it only republishes trades + 2027 rows into
+  data.js), commit `js/data.js` with it — the bot would write the same
+  bytes. The Budgets page and the ESPN-post trade list follow from there.
 - **Owners** (ESPN team ids 1–10): Matt, Brian, Mark, Bob, Steve, Pat, Leo,
   John, AJ, Mike. Team names drift (`TEAM_RENAMES` maps workbook → current);
   past rosters keep their historical names on purpose.

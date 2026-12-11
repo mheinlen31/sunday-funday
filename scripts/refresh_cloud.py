@@ -21,6 +21,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_JS = ROOT / "js" / "data.js"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from trades_2026 import TRADES, START_PURSE, forward_rows   # noqa: E402  (every 2026 trade, graded)
 
 # Keeper values lock at Sept 2, 2026, noon Central (CDT = UTC-5) -> 17:00 UTC.
 # After this, ESPN ADP changes no longer matter — values are FINAL, so the
@@ -154,17 +156,41 @@ def fmt_money(x):
     return int(x) if x == int(x) else x
 
 
+def publish_trades(d):
+    """The graded trade list and the next-year budget ledger come from
+    scripts/trades_2026.py, lock or no lock -- an in-season trade reaches the
+    Trades and Budgets pages from the Action, without the workbook. Returns
+    True when data.js needs writing."""
+    changed = d.get("trades") != TRADES
+    fwd = forward_rows(d["season"])
+    yr = str(d["season"] + 1)
+    for b in d.get("budgets", []):
+        y = fwd.get(b["team"]) or {"rows": [], "final": START_PURSE, "net": 0}
+        if b.setdefault("years", {}).get(yr) != y or b.get("next") != y["net"]:
+            b["years"][yr] = y
+            b["next"] = y["net"]
+            changed = True
+    d["trades"] = TRADES
+    return changed
+
+
 def main():
     s = DATA_JS.read_text()
     d = json.loads(s[s.index("{"):s.rindex("}") + 1])
 
-    # once values lock, freeze them: stop touching prices entirely
+    # once values lock, freeze them: stop touching prices entirely (the trade
+    # list and next-year ledger still republish -- they are hand-authored)
     if datetime.now(timezone.utc) >= VALUES_LOCK:
+        notes = []
         if not d.get("locked"):
             d["locked"] = True
+            notes.append("froze final keeper values; no further ESPN updates")
+        if publish_trades(d):
+            notes.append(f"published {len(TRADES)} graded trades + next-year budget rows")
+        if notes:
             d["generated"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
             DATA_JS.write_text("window.LEAGUE_DATA = " + json.dumps(d) + ";\n")
-            print("values locked — froze final keeper values; no further ESPN updates")
+            print("values locked — " + "; ".join(notes))
         else:
             print("values already locked — nothing to do")
         return
@@ -218,6 +244,7 @@ def main():
     # keep the whole offseason, capped at the most recent 500 entries
     d["changeLog"] = log[-500:]
     d["pool"] = build_pool(market, owned_ids)
+    publish_trades(d)
     d["generated"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
     DATA_JS.write_text("window.LEAGUE_DATA = " + json.dumps(d) + ";\n")
